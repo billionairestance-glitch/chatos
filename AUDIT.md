@@ -53,6 +53,18 @@ Weaknesses found (design issues, not malware):
 - The commit itself is not verified as signed on GitHub.
 - New malware can be discovered later. This audit covers only the commit and lockfile above.
 
+## Test results (after the audit was approved)
+
+| Check | Result |
+|---|---|
+| `npm ci` | Passed; lockfile unchanged; 0 vulnerabilities |
+| `npm run typecheck` | Passed |
+| `npm run build:server` | Passed (one bundle-size warning) |
+| `npm test` | 10 of 10 passed |
+| `npm run check:secrets` | Passed |
+
+Password hashing (PBKDF2-SHA256, 100,000 iterations) used about 16 ms of CPU in `workerd`, Cloudflare's own runtime, on this test machine. The Workers Free limit is 10 ms per request, so sign-in, first setup and password changes could fail with error 1102. Cloudflare allows some occasional overrun, without saying how much, so only a real deployment can settle it. No security code was changed.
+
 ## Every package
 
 "Provenance" is an addition to the requested columns. Hash, signature and advisory checks passed for every row.
