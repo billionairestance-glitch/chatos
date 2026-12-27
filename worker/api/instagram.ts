@@ -159,6 +159,55 @@ igRoutes.post("/resubscribe", requireRole("admin"), async (c) => {
   return c.json({ ok: true });
 });
 
+// Read-only check for "comments arrive but DMs don't": asks Meta what this login may do and who is subscribed.
+// Never returns tokens or message text. Owner only.
+igRoutes.get("/diagnose", requireRole("owner"), async (c) => {
+  const acct = await activeAccount(c.env, c.get("brand") ?? "");
+  if (!acct) return c.json({ error: "Instagram isn't connected" }, 400);
+  if (acct.conn.mode !== "unified") return c.json({ error: "This check is for Unified login" }, 400);
+  const m = await metaConfig(c.env);
+  const login: Conn = { ...acct.conn, igId: "me" }; // here /me is the login itself, not the Instagram account
+  const appConn: Conn = { ...login, token: `${m.appId}|${m.appSecret}` };
+  const attempt = async <T>(f: () => Promise<T>) => {
+    try {
+      return await f();
+    } catch (e) {
+      return { error: (e as Error).message.slice(0, 300) };
+    }
+  };
+  type Apps = { data?: { id?: string; name?: string; subscribed_fields?: string[] }[] };
+  const apps = (r: Apps) => (r.data ?? []).map((a) => ({ id: a.id, name: a.name, fields: a.subscribed_fields }));
+  const [permissions, app, instagram, inbox, pages] = await Promise.all([
+    attempt(async () => {
+      const { data: d } = await graph<{ data?: { scopes?: string[]; granular_scopes?: unknown; is_valid?: boolean } }>(c.env, appConn, "/debug_token", { query: { input_token: login.token } });
+      return { valid: d?.is_valid, scopes: d?.scopes, granular: d?.granular_scopes };
+    }),
+    attempt(async () => {
+      const r = await graph<{ data?: { object?: string; callback_url?: string; active?: boolean; fields?: { name?: string }[] }[] }>(c.env, appConn, `/${m.appId}/subscriptions`);
+      return (r.data ?? []).map((s) => ({ object: s.object, url: s.callback_url, active: s.active, fields: s.fields?.map((f) => f.name) }));
+    }),
+    attempt(async () => apps(await graph<Apps>(c.env, acct.conn, "/me/subscribed_apps"))),
+    attempt(async () => {
+      const r = await graph<{ data?: { updated_time?: string }[] }>(c.env, acct.conn, "/me/conversations", { query: { platform: "instagram", fields: "updated_time", limit: "3" } });
+      return (r.data ?? []).map((x) => x.updated_time);
+    }),
+    attempt(async () => {
+      const r = await graph<{ data?: { id: string; name?: string; access_token?: string; instagram_business_account?: { id?: string } }[] }>(c.env, login, "/me/accounts", { query: { fields: "id,name,access_token,instagram_business_account", limit: "10" } });
+      return Promise.all(
+        (r.data ?? []).map(async (p) => ({
+          id: p.id,
+          name: p.name,
+          linkedToThisInstagram: p.instagram_business_account?.id === acct.id,
+          subscribedApps: p.access_token ? await attempt(async () => apps(await graph<Apps>(c.env, { ...login, token: p.access_token! }, `/${p.id}/subscribed_apps`))) : "no Page token",
+        })),
+      );
+    }),
+  ]);
+  const report = { instagramId: acct.id, permissions, app, instagram, inbox, pages };
+  console.log("meta diagnose", JSON.stringify(report));
+  return c.json(report);
+});
+
 // Posts and reels, served from a D1 cache that refreshes from Instagram every 15 minutes (or on demand).
 // Thumbnail URLs from Instagram expire, so the cache never lives longer than that.
 const MEDIA_TTL = 15 * 60_000;
