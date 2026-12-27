@@ -2,7 +2,7 @@
   // ChatOS on Cloudflare Workers. Nothing here is personal or secret, and nothing needs editing:
   // `npm run deploy` (or the Deploy to Cloudflare button) creates the database and the queue for you.
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "chatos",
+  "name": "chatos-live",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
